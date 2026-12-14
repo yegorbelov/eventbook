@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}Профиль – EventBook{% endblock %}
+
+{% block content %}
+  <div class="card w-50 mx-auto mt-5">
+    <div class="card-body">
+      <h1 class="card-title mb-4">Профиль пользователя</h1>
+      <p class="card-text"><strong>Имя:</strong> {{ profile_user.name }}</p>
+      <p class="card-text"><strong>Логин:</strong> {{ profile_user.django_user.username }}</p>
+      <p class="card-text"><strong>Электронная почта:</strong> {{ profile_user.django_user.email }}</p>
+      <a href="{% url 'users:profile_edit' %}" class="btn btn-primary">Редактировать профиль</a>
+    </div>
+  </div>
+
+  <div class="card w-50 mx-auto mt-4">
+    <div class="card-body">
+      <h2 class="card-title mb-3">Ваши бронирования</h2>
+      {% if user_bookings %}
+        <ul class="list-group">
+          {% for booking in user_bookings %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <div>
+                <a href="{% url 'bookings:detail' booking.pk %}">
+                  №{{ booking.pk }}: {{ booking.event.name }}
+                </a>
+                <br>
+                <small>{{ booking.event.date|date:"d.m.Y H:i" }}, билетов: {{ booking.tickets_count }}</small>
+              </div>
+              <span class="badge bg-{% if booking.status == 'active' %}success{% elif booking.status == 'cancelled' %}danger{% else %}secondary{% endif %}">
+                {{ booking.get_status_display }}
+              </span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="card-text">У вас пока нет бронирований.</p>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

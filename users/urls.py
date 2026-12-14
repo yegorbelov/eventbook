@@ -67,4 +67,14 @@ urlpatterns = [
         ),
         name="password_reset_complete",
     ),
+    path(
+        "profile/",
+        views.UserProfileView.as_view(),
+        name="profile",
+    ),
+    path(
+        "profile/edit/",
+        views.UserProfileUpdateView.as_view(),
+        name="profile_edit",
+    ),
 ]
