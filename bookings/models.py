@@ -55,7 +55,8 @@ class Booking(models.Model):
 
     def cancel(self) -> None:
         self.status = self.Status.CANCELLED
-        self.save(update_fields=["status"])
+        self.is_cancelled = True
+        self.save(update_fields=["status", "is_cancelled"])
 
     def clean(self) -> None:
         super().clean()
