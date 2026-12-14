@@ -10,4 +10,5 @@ pycodestyle==2.15.0
 pyflakes==4.0.3
 pygments==2.21.0
 pytest==9.1.1
+pytest-django==4.9.0
 sqlparse==0.6.0
