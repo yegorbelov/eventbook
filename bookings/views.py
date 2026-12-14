@@ -37,7 +37,9 @@ class BookingListView(DataMixin, ListView):
         form.is_valid()
         data = form.cleaned_data
 
-        queryset = Booking.objects.active()
+        queryset = Booking.objects.active().filter(
+            user__django_user=self.request.user
+        )
 
         if data.get("q"):
             queryset = queryset.filter(
@@ -78,7 +80,7 @@ class BookingListView(DataMixin, ListView):
 
 
 class BookingDetailView(DataMixin, DetailView):
-    """Страница детальной информации об отдельном бронировании."""
+    """Страница детальной информации об отдельном бронировании (только владелец)."""
 
     model = Booking
     template_name = "bookings/booking_detail.html"
@@ -86,7 +88,9 @@ class BookingDetailView(DataMixin, DetailView):
     title = "Детали бронирования"
 
     def get_queryset(self):
-        return Booking.objects.select_related("event", "user")
+        return Booking.objects.select_related("event", "user").filter(
+            user__django_user=self.request.user
+        )
 
 
 class BookingCreateView(LoginRequiredMixin, DataMixin, CreateView):
@@ -137,7 +141,10 @@ class BookingUpdateView(LoginRequiredMixin, DataMixin, UpdateView):
     context_object_name = "booking"
 
     def get_queryset(self):
-        return Booking.objects.filter(status=Booking.Status.ACTIVE)
+        return Booking.objects.filter(
+            status=Booking.Status.ACTIVE,
+            user__django_user=self.request.user,
+        )
 
     def form_valid(self, form):
         response = super().form_valid(form)
@@ -155,7 +162,11 @@ class BookingUpdateView(LoginRequiredMixin, DataMixin, UpdateView):
 
 @require_POST
 def booking_cancel(request, booking_id):
-    booking = get_object_or_404(Booking, pk=booking_id)
+    booking = get_object_or_404(
+        Booking,
+        pk=booking_id,
+        user__django_user=request.user,
+    )
 
     if booking.status == Booking.Status.ACTIVE:
         booking.cancel()
