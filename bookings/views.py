@@ -1,15 +1,18 @@
 from django.contrib import messages
-from django.core.paginator import Paginator
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Count, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse_lazy
 from django.views.decorators.http import require_POST
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from bookings.forms import BookingFilterForm, BookingForm
+from bookings.mixins import DataMixin
 from bookings.models import Booking
 from events.models import Event
+from users.models import User
 
 PAGE_SIZE = 5
-
 
 SORT_FIELDS = {
     "date": "event__date",
@@ -20,117 +23,134 @@ SORT_FIELDS = {
 DEFAULT_SORT = "date"
 
 
-def bookings(request):
-    form = BookingFilterForm(request.GET)
-    form.is_valid()
-    data = form.cleaned_data
+class BookingListView(DataMixin, ListView):
+    """Список активных бронирований с фильтрацией, сортировкой и пагинацией."""
 
-    bookings_data = Booking.objects.active()
+    model = Booking
+    template_name = "bookings/booking_list.html"
+    context_object_name = "bookings"
+    title = "Бронирования"
+    paginate_by = PAGE_SIZE
 
-    if data.get("q"):
-        bookings_data = bookings_data.filter(
-            Q(event__name__icontains=data["q"])
-            | Q(user__name__icontains=data["q"])
+    def get_queryset(self):
+        form = BookingFilterForm(self.request.GET)
+        form.is_valid()
+        data = form.cleaned_data
+
+        queryset = Booking.objects.active()
+
+        if data.get("q"):
+            queryset = queryset.filter(
+                Q(event__name__icontains=data["q"])
+                | Q(user__name__icontains=data["q"])
+            )
+        if data.get("date"):
+            queryset = queryset.for_date(data["date"])
+        if data.get("event"):
+            queryset = queryset.filter(event=data["event"])
+        if data.get("user"):
+            queryset = queryset.filter(user=data["user"])
+
+        sort = data.get("sort") or DEFAULT_SORT
+        sort_field = SORT_FIELDS[sort]
+        queryset = (
+            queryset.annotate(
+                event_name=F("event__name"),
+                event_date=F("event__date"),
+                user_name=F("user__name"),
+            )
+            .values(
+                "id",
+                "event_name",
+                "event_date",
+                "user_name",
+                "tickets_count",
+                "status",
+            )
+            .order_by(sort_field, "id")
         )
-    if data.get("date"):
-        bookings_data = bookings_data.for_date(data["date"])
-    if data.get("event"):
-        bookings_data = bookings_data.filter(event=data["event"])
-    if data.get("user"):
-        bookings_data = bookings_data.filter(user=data["user"])
+        return queryset
 
-    sort = data.get("sort") or DEFAULT_SORT
-    sort_field = SORT_FIELDS[sort]
-    bookings_data = (
-        bookings_data.annotate(
-            event_name=F("event__name"),
-            event_date=F("event__date"),
-            user_name=F("user__name"),
-        )
-        .values(
-            "id",
-            "event_name",
-            "event_date",
-            "user_name",
-            "tickets_count",
-            "status",
-        )
-        .order_by(sort_field, "id")
-    )
-
-    paginator = Paginator(bookings_data, PAGE_SIZE)
-    page_obj = paginator.get_page(request.GET.get("page"))
-
-    context = {
-        "bookings": page_obj,
-        "page_obj": page_obj,
-        "filter_form": form,
-    }
-    return render(request, "bookings/booking_list.html", context)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["filter_form"] = BookingFilterForm(self.request.GET)
+        return context
 
 
-def booking_detail(request, booking_id):
-    booking = get_object_or_404(
-        Booking.objects.select_related("event", "user"),
-        pk=booking_id,
-    )
-    return render(
-        request,
-        "bookings/booking_detail.html",
-        {"booking": booking},
-    )
+class BookingDetailView(DataMixin, DetailView):
+    """Страница детальной информации об отдельном бронировании."""
+
+    model = Booking
+    template_name = "bookings/booking_detail.html"
+    context_object_name = "booking"
+    title = "Детали бронирования"
+
+    def get_queryset(self):
+        return Booking.objects.select_related("event", "user")
 
 
-def booking_create(request):
-    if request.method == "POST":
-        form = BookingForm(request.POST)
-        if form.is_valid():
-            booking = form.save()
-            messages.success(request, f"Бронирование №{booking.pk} создано.")
-            return redirect("bookings:detail", booking_id=booking.pk)
-    else:
-        initial = {}
-        event_id = request.GET.get("event", "")
+class BookingCreateView(LoginRequiredMixin, DataMixin, CreateView):
+    """Создание бронирования. Владелец назначается с сервера из request.user."""
+
+    model = Booking
+    form_class = BookingForm
+    template_name = "bookings/booking_form.html"
+    def get_initial(self):
+        initial = super().get_initial()
+        event_id = self.request.GET.get("event", "")
         if event_id.isdigit():
             initial["event"] = int(event_id)
-        form = BookingForm(initial=initial)
+        return initial
 
-    context = {
-        "form": form,
-        "title": "Новое бронирование",
-        "submit_label": "Создать",
-    }
-    return render(request, "bookings/booking_form.html", context)
-
-
-def booking_update(request, booking_id):
-    booking = get_object_or_404(
-        Booking.objects.select_related("event", "user"),
-        pk=booking_id,
-    )
-
-    if booking.status != Booking.Status.ACTIVE:
-        messages.error(
-            request,
-            "Изменять можно только активные бронирования.",
+    def form_valid(self, form):
+        try:
+            domain_user = User.objects.get(django_user=self.request.user)
+        except User.DoesNotExist:
+            messages.error(
+                self.request,
+                "Профиль пользователя не найден. Обратитесь к администратору.",
+            )
+            return self.form_invalid(form)
+        form.instance.user = domain_user
+        response = super().form_valid(form)
+        messages.success(
+            self.request, f"Бронирование №{self.object.pk} создано."
         )
-        return redirect("bookings:detail", booking_id=booking.pk)
+        return response
 
-    if request.method == "POST":
-        form = BookingForm(request.POST, instance=booking)
-        if form.is_valid():
-            form.save()
-            messages.success(request, "Изменения сохранены.")
-            return redirect("bookings:detail", booking_id=booking.pk)
-    else:
-        form = BookingForm(instance=booking)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["submit_label"] = "Создать"
+        return context
 
-    context = {
-        "form": form,
-        "title": f"Бронирование №{booking.pk}",
-        "submit_label": "Сохранить",
-    }
-    return render(request, "bookings/booking_form.html", context)
+    def get_success_url(self):
+        return reverse_lazy("bookings:detail", kwargs={"pk": self.object.pk})
+
+
+class BookingUpdateView(LoginRequiredMixin, DataMixin, UpdateView):
+    """Редактирование только активных бронирований."""
+
+    model = Booking
+    form_class = BookingForm
+    template_name = "bookings/booking_form.html"
+    title = "Редактирование бронирования"
+    context_object_name = "booking"
+
+    def get_queryset(self):
+        return Booking.objects.filter(status=Booking.Status.ACTIVE)
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(self.request, "Изменения сохранены.")
+        return response
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["submit_label"] = "Сохранить"
+        return context
+
+    def get_success_url(self):
+        return reverse_lazy("bookings:detail", kwargs={"pk": self.object.pk})
 
 
 @require_POST
@@ -142,7 +162,7 @@ def booking_cancel(request, booking_id):
         messages.success(request, f"Бронирование №{booking.pk} отменено.")
     else:
         messages.error(request, "Это бронирование уже нельзя отменить.")
-    return redirect("bookings:detail", booking_id=booking.pk)
+    return redirect("bookings:detail", booking_id=booking_id)
 
 
 def statistics(request):
